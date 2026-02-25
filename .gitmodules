@@ -1,3 +1,4 @@
 [submodule "libs/libwsc"]
 	path = libs/libwsc
-	url = https://github.com/amigniter/libwsc
+	# url = https://github.com/amigniter/libwsc
+	url = https://github.com/Dhaval095-netrix/libwsc

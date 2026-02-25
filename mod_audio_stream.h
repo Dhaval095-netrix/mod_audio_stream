@@ -31,6 +31,11 @@ struct private_data {
     char initialMetadata[8192];
     switch_buffer_t *sbuffer;
     int rtp_packets;
+    switch_buffer_t *write_buffer;
+    switch_mutex_t *write_mutex;
+    SpeexResamplerState *write_resampler;
+    int write_buffering_done:1;
+    int underrun_recent:1;
 };
 
 typedef struct private_data private_t;
