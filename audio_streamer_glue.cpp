@@ -381,7 +381,7 @@ namespace {
         tech_pvt->channels = channels;
         tech_pvt->audio_paused = 0;
         tech_pvt->write_buffering_done = 0;
-        tech_pvt->underrun_recent = 0;
+        // tech_pvt->underrun_recent = 0;
 
         if (metadata) strncpy(tech_pvt->initialMetadata, metadata, MAX_METADATA_LEN);
 
@@ -849,115 +849,6 @@ extern "C" {
         return SWITCH_TRUE;
     }
 
-// #define STREAM_BUFFER_THRESHOLD_MS 250 // ~250 ms startup
-// #define STREAM_UNDERRUN_RECOVERY_MS 60 // ~60 ms after underrun
-// #define MAX_BUFFER_MS 600              // cap to avoid latency runaway
-
-//     switch_bool_t stream_write_replace(switch_media_bug_t *bug)
-//     {
-//         private_t *tech_pvt = (private_t *)switch_core_media_bug_get_user_data(bug);
-//         if (!tech_pvt || !tech_pvt->write_buffer || tech_pvt->audio_paused)
-//             return SWITCH_TRUE;
-
-//         if (!tech_pvt->pAudioStreamer)
-//             return SWITCH_TRUE;
-//         AudioStreamer *pAudioStreamer = (AudioStreamer *)tech_pvt->pAudioStreamer;
-//         if (!pAudioStreamer->isConnected())
-//             return SWITCH_TRUE;
-
-//         switch_frame_t *frame = switch_core_media_bug_get_write_replace_frame(bug);
-//         if (!frame)
-//             return SWITCH_TRUE;
-
-//         // Use a short blocking lock to avoid intermittent gaps when trylock fails
-//         switch_mutex_lock(tech_pvt->write_mutex);
-
-//         size_t inuse = switch_buffer_inuse(tech_pvt->write_buffer);
-
-//         // Derive bytes/ms for S16LE from current frame format
-//         uint32_t rate = frame->rate;
-//         uint32_t channels = frame->channels ? frame->channels : 1;
-//         const size_t BYTES_PER_SAMPLE = 2;
-//         size_t bytes_per_ms = (rate * channels * BYTES_PER_SAMPLE) / 1000;
-//         if (bytes_per_ms == 0)
-//         {
-//             // Fallback guard (shouldn't happen)
-//             bytes_per_ms = frame->datalen / 20;
-//         }
-
-//         size_t threshold_bytes = STREAM_BUFFER_THRESHOLD_MS * bytes_per_ms;
-//         size_t underrun_recovery_bytes = STREAM_UNDERRUN_RECOVERY_MS * bytes_per_ms;
-//         size_t max_buffer_bytes = MAX_BUFFER_MS * bytes_per_ms;
-
-//         // Clamp buffer to avoid latency runaway (drop oldest back to threshold)
-//         if (inuse > max_buffer_bytes)
-//         {
-//             size_t drop = inuse - threshold_bytes;
-//             uint8_t scratch[4096];
-//             while (drop > 0)
-//             {
-//                 size_t n = drop > sizeof(scratch) ? sizeof(scratch) : drop;
-//                 switch_buffer_read(tech_pvt->write_buffer, scratch, n);
-//                 drop -= n;
-//             }
-//             inuse = switch_buffer_inuse(tech_pvt->write_buffer);
-//         }
-
-//         // Initial buffering or re-buffering after underrun
-//         if (!tech_pvt->write_buffering_done)
-//         {
-//             size_t target = tech_pvt->underrun_recent ? underrun_recovery_bytes : threshold_bytes;
-//             if (inuse < target)
-//             {
-//                 // Output silence to keep timing stable
-//                 memset(frame->data, 0, frame->datalen);
-//                 switch_core_media_bug_set_write_replace_frame(bug, frame);
-//                 switch_mutex_unlock(tech_pvt->write_mutex);
-//                 return SWITCH_TRUE;
-//             }
-//             else
-//             {
-//                 tech_pvt->write_buffering_done = 1;
-//                 tech_pvt->underrun_recent = 0;
-//                 switch_log_printf(
-//                     SWITCH_CHANNEL_SESSION_LOG(switch_core_media_bug_get_session(bug)),
-//                     SWITCH_LOG_DEBUG,
-//                     "stream_write_replace: Buffering complete (%zu >= %zu). Starting playback.\n",
-//                     inuse, target);
-//             }
-//         }
-
-//         // Normal path: consume one media frame worth of PCM
-//         if (inuse >= frame->datalen)
-//         {
-//             switch_buffer_read(tech_pvt->write_buffer, frame->data, frame->datalen);
-//             switch_core_media_bug_set_write_replace_frame(bug, frame);
-// 	} else {
-//             // Underrun: go back to buffering with smaller target
-//             if (inuse > 0)
-//             {
-//                 switch_log_printf(
-//                     SWITCH_CHANNEL_SESSION_LOG(switch_core_media_bug_get_session(bug)),
-//                     SWITCH_LOG_WARNING,
-//                     "stream_write_replace: UNDERRUN. Needed %d, had %zu. Injecting silence & rebuffering.\n",
-//                     frame->datalen, inuse);
-//             }
-//             tech_pvt->write_buffering_done = 0;
-//             tech_pvt->underrun_recent = 1;
-
-//             // Optional: if severely low, flush remnants to avoid stale tails
-//             if (inuse < bytes_per_ms * 10)
-//             {
-//                 switch_buffer_zero(tech_pvt->write_buffer);
-//             }
-
-//             memset(frame->data, 0, frame->datalen);
-//             switch_core_media_bug_set_write_replace_frame(bug, frame);
-//         }
-
-//         switch_mutex_unlock(tech_pvt->write_mutex);
-//         return SWITCH_TRUE;
-//     }
 
     switch_status_t stream_session_cleanup(switch_core_session_t *session, char* text, int channelIsClosing) {
         switch_channel_t *channel = switch_core_session_get_channel(session);

@@ -35,7 +35,7 @@ struct private_data {
     switch_mutex_t *write_mutex;
     SpeexResamplerState *write_resampler;
     int write_buffering_done:1;
-    int underrun_recent:1;
+    // int underrun_recent:1;
 };
 
 typedef struct private_data private_t;
