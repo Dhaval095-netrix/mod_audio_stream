@@ -45,13 +45,6 @@ static switch_bool_t capture_callback(switch_media_bug_t *bug, void *user_data, 
             return stream_frame(bug);
             break;
 
-        case SWITCH_ABC_TYPE_WRITE_REPLACE:
-            if (tech_pvt->close_requested) {
-                return SWITCH_FALSE;
-            }
-            return stream_write_replace(bug);
-            break;
-
         case SWITCH_ABC_TYPE_WRITE:
         default:
             break;
@@ -194,7 +187,7 @@ SWITCH_STANDARD_API(stream_function)
                 //switch_channel_t *channel = switch_core_session_get_channel(lsession);
                 char wsUri[MAX_WS_URI];
                 int sampling = 8000;
-                switch_media_bug_flag_t flags = SMBF_READ_STREAM | SMBF_WRITE_STREAM | SMBF_WRITE_REPLACE;
+                switch_media_bug_flag_t flags = SMBF_READ_STREAM;
                 char *metadata = argc > 5 ? argv[5] : NULL;
                 if(metadata && (is_valid_utf8(argv[2]) != SWITCH_STATUS_SUCCESS)) {
                     switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_ERROR,

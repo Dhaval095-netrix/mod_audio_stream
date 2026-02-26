@@ -1,6 +1,5 @@
 #include <string>
 #include <cstring>
-#include <vector>
 #include "mod_audio_stream.h"
 //#include <ixwebsocket/IXWebSocket.h>
 #include "WebSocketClient.h"
@@ -105,10 +104,6 @@ public:
             switch_safe_free(json_str);
         });
 
-        client.setBinaryCallback([this](const void* data, size_t len) {
-            onBinaryMessage(data, len);
-        });
-
         client.setCloseCallback([this](int code, const std::string &reason) {
             cJSON *root, *message;
             root = cJSON_CreateObject();
@@ -156,56 +151,6 @@ public:
                                           "sending initial metadata %s\n", tech_pvt->initialMetadata);
                 writeText(tech_pvt->initialMetadata);
             }
-        }
-    }
-
-    void onBinaryMessage(const void* data, size_t len) {
-        switch_core_session_t* session = switch_core_session_locate(m_sessionId.c_str());
-        if (session) {
-            switch_channel_t *channel = switch_core_session_get_channel(session);
-            switch_media_bug_t *bug = (switch_media_bug_t*) switch_channel_get_private(channel, MY_BUG_NAME);
-            if (bug) {
-                private_t* tech_pvt = (private_t*) switch_core_media_bug_get_user_data(bug);
-                if (tech_pvt && tech_pvt->write_buffer) {
-                    switch_mutex_lock(tech_pvt->write_mutex);
-                    
-                    const void* dataToWrite = data;
-                    size_t lenToWrite = len;
-                    std::vector<int16_t> resampledData;
-
-                    if (tech_pvt->write_resampler) {
-                         uint32_t in_len = len / 2; // samples (16-bit)
-                         uint32_t out_len = in_len * 4; // allocate enough space (e.g. upsampling 8k->32k max ratio 4)
-                         
-                         resampledData.resize(out_len);
-                         
-                         if (tech_pvt->channels == 1) {
-                             speex_resampler_process_int(tech_pvt->write_resampler,
-                                             0,
-                                             (const spx_int16_t *)data,
-                                             &in_len,
-                                             &resampledData[0],
-                                             &out_len);
-                         } else {
-                             speex_resampler_process_interleaved_int(tech_pvt->write_resampler,
-                                             (const spx_int16_t *)data,
-                                             &in_len,
-                                             &resampledData[0],
-                                             &out_len);
-                         }
-                         
-                         dataToWrite = resampledData.data();
-                         lenToWrite = out_len * 2; // bytes
-                    }
-
-                    size_t available = switch_buffer_freespace(tech_pvt->write_buffer);
-                    if(available >= lenToWrite) {
-                        switch_buffer_write(tech_pvt->write_buffer, dataToWrite, lenToWrite);
-                    }
-                    switch_mutex_unlock(tech_pvt->write_mutex);
-                }
-            }
-            switch_core_session_rwunlock(session);
         }
     }
 
@@ -380,8 +325,6 @@ namespace {
         tech_pvt->rtp_packets = rtp_packets;
         tech_pvt->channels = channels;
         tech_pvt->audio_paused = 0;
-        tech_pvt->write_buffering_done = 0;
-        // tech_pvt->underrun_recent = 0;
 
         if (metadata) strncpy(tech_pvt->initialMetadata, metadata, MAX_METADATA_LEN);
 
@@ -395,17 +338,10 @@ namespace {
         tech_pvt->pAudioStreamer = static_cast<void *>(as);
 
         switch_mutex_init(&tech_pvt->mutex, SWITCH_MUTEX_NESTED, pool);
-        switch_mutex_init(&tech_pvt->write_mutex, SWITCH_MUTEX_NESTED, pool);
         
         if (switch_buffer_create(pool, &tech_pvt->sbuffer, buflen) != SWITCH_STATUS_SUCCESS) {
             switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_ERROR,
                 "%s: Error creating switch buffer.\n", tech_pvt->sessionId);
-            return SWITCH_STATUS_FALSE;
-        }
-
-        if (switch_buffer_create(pool, &tech_pvt->write_buffer, buflen * 200) != SWITCH_STATUS_SUCCESS) {
-            switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_ERROR,
-                "%s: Error creating write buffer.\n", tech_pvt->sessionId);
             return SWITCH_STATUS_FALSE;
         }
 
@@ -415,13 +351,6 @@ namespace {
             if (0 != err) {
                 switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_ERROR, "Error initializing resampler: %s.\n", speex_resampler_strerror(err));
                 return SWITCH_STATUS_FALSE;
-            }
-            // Initialize Write resampler (Input: Desired/WS -> Output: Sampling/Call)
-            switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_DEBUG, "(%s) initializing write resampler from %u to %u\n", tech_pvt->sessionId, desiredSampling, sampling);
-            tech_pvt->write_resampler = speex_resampler_init(channels, desiredSampling, sampling, SWITCH_RESAMPLE_QUALITY, &err);
-            if (0 != err) {
-                 switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_ERROR, "Error initializing write resampler: %s.\n", speex_resampler_strerror(err));
-                 return SWITCH_STATUS_FALSE;
             }
         }
         else {
@@ -439,17 +368,9 @@ namespace {
             speex_resampler_destroy(tech_pvt->resampler);
             tech_pvt->resampler = nullptr;
         }
-        if (tech_pvt->write_resampler) {
-            speex_resampler_destroy(tech_pvt->write_resampler);
-            tech_pvt->write_resampler = nullptr;
-        }
         if (tech_pvt->mutex) {
             switch_mutex_destroy(tech_pvt->mutex);
             tech_pvt->mutex = nullptr;
-        }
-        if (tech_pvt->write_mutex) {
-            switch_mutex_destroy(tech_pvt->write_mutex);
-            tech_pvt->write_mutex = nullptr;
         }
         if (tech_pvt->pAudioStreamer) {
             auto* as = (AudioStreamer *) tech_pvt->pAudioStreamer;
@@ -779,76 +700,6 @@ extern "C" {
 
         return SWITCH_TRUE;
     }
-
-#define STREAM_BUFFER_THRESHOLD_MS 250
-#define STREAM_UNDERRUN_RECOVERY_MS 60
-
-    switch_bool_t stream_write_replace(switch_media_bug_t *bug)
-    {
-        auto *tech_pvt = (private_t *)switch_core_media_bug_get_user_data(bug);
-        if (!tech_pvt || !tech_pvt->write_buffer || tech_pvt->audio_paused)
-            return SWITCH_TRUE;
-
-        if (!tech_pvt->pAudioStreamer)
-            return SWITCH_TRUE;
-        auto *pAudioStreamer = static_cast<AudioStreamer *>(tech_pvt->pAudioStreamer);
-        if (!pAudioStreamer->isConnected())
-            return SWITCH_TRUE;
-
-        switch_frame_t *frame = switch_core_media_bug_get_write_replace_frame(bug);
-        if (!frame)
-            return SWITCH_TRUE;
-
-        if (switch_mutex_trylock(tech_pvt->write_mutex) == SWITCH_STATUS_SUCCESS)
-        {
-            size_t inuse = switch_buffer_inuse(tech_pvt->write_buffer);
-
-            // Calculate thresholds dynamically based on frame size (usually 20ms)
-            // threshold = 200ms / 20ms * frame->datalen
-            size_t threshold = (STREAM_BUFFER_THRESHOLD_MS * frame->datalen) / 20;
-
-            // switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(switch_core_media_bug_get_session(bug)), SWITCH_LOG_DEBUG, "stream_write_replace: inuse : %zu, threshold : %zu, frame->datalen : %zu\n", inuse, threshold, frame->datalen);
-
-            if (!tech_pvt->write_buffering_done)
-            {
-                if (inuse < threshold)
-                {
-                    // Still buffering - inject silence
-                    memset(frame->data, 0, frame->datalen);
-                    switch_core_media_bug_set_write_replace_frame(bug, frame);
-                    switch_mutex_unlock(tech_pvt->write_mutex);
-                    return SWITCH_TRUE;
-                }
-                else
-                {
-                    tech_pvt->write_buffering_done = 1;
-                    switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(switch_core_media_bug_get_session(bug)), SWITCH_LOG_DEBUG, "stream_write_replace: Buffering complete. Starting playback.\n");
-                }
-            }
-
-            if (inuse >= frame->datalen)
-            {
-                switch_buffer_read(tech_pvt->write_buffer, frame->data, frame->datalen);
-                switch_core_media_bug_set_write_replace_frame(bug, frame);
-            }
-            else
-            {
-                if (inuse > 0)
-                {
-                    switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(switch_core_media_bug_get_session(bug)), SWITCH_LOG_WARNING, "stream_write_replace: Buffer UNDERRUN. Needed %d, had %zu. Injecting silence & re-buffering.\n", frame->datalen, inuse);
-                }
-                // Underrun - reset buffering
-                tech_pvt->write_buffering_done = 0;
-
-                // Inject silence
-                memset(frame->data, 0, frame->datalen);
-                switch_core_media_bug_set_write_replace_frame(bug, frame);
-            }
-            switch_mutex_unlock(tech_pvt->write_mutex);
-        }
-        return SWITCH_TRUE;
-    }
-
 
     switch_status_t stream_session_cleanup(switch_core_session_t *session, char* text, int channelIsClosing) {
         switch_channel_t *channel = switch_core_session_get_channel(session);
